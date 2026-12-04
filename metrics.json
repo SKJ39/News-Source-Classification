@@ -1,0 +1,23 @@
+{
+  "holdout_rows": 934,
+  "original_accuracy": 0.8576017130620985,
+  "random_one_word_deletion_expected_accuracy": 0.8482287490049801,
+  "targeted_one_word_deletion_accuracy": 0.7901498929336188,
+  "targeted_prediction_flip_rate": 0.215203426124197,
+  "confusion_matrix": [
+    [
+      411,
+      60
+    ],
+    [
+      73,
+      390
+    ]
+  ],
+  "config": {
+    "C": 10.0,
+    "scraped_w": 1.0,
+    "cv_mean": 0.8605495064035107,
+    "cv_std": 0.008630778970559277
+  }
+}
