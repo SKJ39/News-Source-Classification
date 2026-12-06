@@ -3,13 +3,6 @@ Train a binary text classifier that predicts whether a news article comes from F
 
 ## Training and evaluation
 
-No additional source file needs to be pushed for this comparison, as long as
-the repository retains its existing support files: `baseline_model.py`,
-`model_nn.py`, `model_tfidf.py`, `build_data.py`, `data_split.py`,
-`scrape_matched.py`, `train_tfidf.py`, `train_nn.py`, and `ensemble.py`.
-`training_data.py`, `train_model_comparison.py`, and
-`evaluate_model_comparison.py` use these files.
-
 The evaluator needs generated model artifacts as well as the source files:
 
 - `url_train.csv` and `data/scraped_matched.csv`
@@ -76,7 +69,3 @@ held-out unique headline slugs from `url_train.csv`.
 | ensemble | original | 0.8094 | 0.7954 | 0.4156 |
 | ensemble | original_plus_old_scraped | 0.8073 | 0.7772 | 0.4396 |
 | ensemble | original_plus_new_scraped | 0.8683 | 0.8635 | 0.3427 |
-
-**Exploratory Data Augmentation Experiments** 
-
-`training_data.py`, `train_model_comparison.py`, and `evaluate_model_comparison.py` compare model performance across different training-data configurations using fixed experimental settings. The results informed our dataset selection but differ from the final model evaluation, which uses cross-validation-based hyperparameter selection.
