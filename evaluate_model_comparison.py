@@ -13,14 +13,12 @@ from sklearn.metrics import accuracy_score, f1_score, log_loss
 from baseline_model import NewsClassifier as BaselineClassifier
 from baseline_model import _hash_token, _simple_tokenize
 from model_nn import BagMLP, NewsClassifier as EnsembleClassifier, TextCNN, collate, encode
-from model_svm import NewsClassifier as SVMClassifier
 from model_tfidf import NewsClassifier as TfidfClassifier
 from training_data import build_source_split
 
 DATASET_NAMES = ("original", "original_plus_old_scraped", "original_plus_new_scraped")
 MODEL_BUILDERS = {
     "baseline": BaselineClassifier,
-    "linear_svm": SVMClassifier,
     "tfidf_new": TfidfClassifier,
     "nn": TextCNN,
     "bag": BagMLP,
@@ -49,7 +47,7 @@ def _probabilities(model_name: str, model, texts: List[str]) -> np.ndarray:
                     torch.tensor(flat_ids, dtype=torch.long),
                     torch.tensor(offsets, dtype=torch.long),
                 )
-            elif model_name in {"linear_svm", "tfidf_new", "ensemble"}:
+            elif model_name in {"tfidf_new", "ensemble"}:
                 logits = model(batch_texts)
             else:
                 logits = model(*collate(encoded[start:start + 512]))

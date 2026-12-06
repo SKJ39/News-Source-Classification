@@ -11,13 +11,11 @@ import torch
 import torch.nn.functional as F
 from scipy.sparse import hstack
 from sklearn.linear_model import LogisticRegression
-from sklearn.svm import LinearSVC
 from threadpoolctl import threadpool_limits
 
 from baseline_model import NewsClassifier as BaselineClassifier
 from baseline_model import _hash_token, _simple_tokenize
 from model_nn import BagMLP, NewsClassifier as EnsembleClassifier, TextCNN, collate, encode
-from model_svm import NewsClassifier as SVMClassifier
 from model_tfidf import NewsClassifier as TfidfClassifier
 from training_data import TrainingExperiment, build_training_comparison
 
@@ -27,7 +25,9 @@ DATASET_NAMES = {
     "url_train + scrape_matched": "original_plus_new_scraped",
 }
 BASELINE_EPOCHS = 8
-NEURAL_EPOCHS = 8
+CNN_EPOCHS = 5
+BAG_EPOCHS = 8
+SCRAPED_WEIGHT = 0.5
 BATCH_SIZE = 128
 
 
@@ -76,18 +76,20 @@ def _train_baseline(texts: Sequence[str], labels: Sequence[int], seed: int) -> B
     return model
 
 
-def _train_linear_models(model_name: str, texts: Sequence[str], labels: Sequence[int], seed: int):
-    model = SVMClassifier() if model_name == "linear_svm" else TfidfClassifier()
+def _train_tfidf_model(texts: Sequence[str], labels: Sequence[int], seed: int,
+                      source_train_rows: int):
+    model = TfidfClassifier()
     features = _features(model, texts)
     target_array = np.asarray(labels, dtype=np.int64)
-    if model_name == "linear_svm":
-        classifier = LinearSVC(C=0.6, dual="auto", max_iter=5000, random_state=seed)
-    else:
-        classifier = LogisticRegression(C=3.0, solver="lbfgs", max_iter=1000, random_state=seed)
+    classifier = LogisticRegression(C=10.0, solver="lbfgs", max_iter=1000, random_state=seed)
+    sample_weights = np.concatenate([
+        np.ones(source_train_rows, dtype=np.float64),
+        np.full(len(texts) - source_train_rows, SCRAPED_WEIGHT, dtype=np.float64),
+    ])
     with threadpool_limits(limits=1):
-        classifier.fit(features, target_array)
+        classifier.fit(features, target_array, sample_weight=sample_weights)
     if classifier.classes_.tolist() != [0, 1]:
-        raise RuntimeError(f"Unexpected classes for {model_name}: {classifier.classes_.tolist()}")
+        raise RuntimeError(f"Unexpected classes for tfidf_new: {classifier.classes_.tolist()}")
     coef = classifier.coef_[0].astype(np.float32)
     bias = np.float32(classifier.intercept_[0])
     model.linear.weight.data.copy_(torch.from_numpy(np.vstack([-0.5 * coef, 0.5 * coef])))
@@ -95,14 +97,24 @@ def _train_linear_models(model_name: str, texts: Sequence[str], labels: Sequence
     return model
 
 
-def _train_neural_model(model_name: str, texts: Sequence[str], labels: Sequence[int], seed: int):
+def _train_neural_model(model_name: str, texts: Sequence[str], labels: Sequence[int], seed: int,
+                        source_train_rows: int):
     arch = "cnn" if model_name == "nn" else "bag"
-    config: Dict[str, float] = {"lr": 2e-3 if arch == "cnn" else 3e-3, "dropout": 0.3}
+    config: Dict[str, float] = {
+        "lr": 2e-3 if arch == "cnn" else 1e-2,
+        "dropout": 0.3,
+    }
+    epochs = CNN_EPOCHS if arch == "cnn" else BAG_EPOCHS
     _set_seed(seed)
     model = TextCNN(config["dropout"]) if arch == "cnn" else BagMLP(config["dropout"])
     encoded = [encode(text) for text in texts]
     target_array = np.asarray(labels, dtype=np.int64)
     targets = torch.tensor(target_array, dtype=torch.long)
+    sample_weights = np.concatenate([
+        np.ones(source_train_rows, dtype=np.float64),
+        np.full(len(texts) - source_train_rows, SCRAPED_WEIGHT, dtype=np.float64),
+    ]).astype(np.float32)
+    sample_weights = torch.tensor(sample_weights, dtype=torch.float32)
     sparse_parameters = [
         parameter
         for module in model.modules()
@@ -116,13 +128,15 @@ def _train_neural_model(model_name: str, texts: Sequence[str], labels: Sequence[
         torch.optim.SparseAdam(sparse_parameters, lr=config["lr"]),
     ]
     rng = np.random.default_rng(seed)
-    for _ in range(NEURAL_EPOCHS):
+    for _ in range(epochs):
         model.train()
         order = rng.permutation(len(encoded))
         for start in range(0, len(order), BATCH_SIZE):
             batch_indices = order[start:start + BATCH_SIZE]
             logits = model(*collate([encoded[index] for index in batch_indices]))
-            loss = F.cross_entropy(logits, targets[batch_indices])
+            loss_terms = F.cross_entropy(logits, targets[batch_indices], reduction="none")
+            batch_weights = sample_weights[batch_indices]
+            loss = (loss_terms * batch_weights).sum() / batch_weights.sum()
             for optimizer in optimizers:
                 optimizer.zero_grad()
             loss.backward()
@@ -131,17 +145,19 @@ def _train_neural_model(model_name: str, texts: Sequence[str], labels: Sequence[
     return model
 
 
-def _train_one(model_name: str, experiment: TrainingExperiment, seed: int):
+def _train_one(model_name: str, experiment: TrainingExperiment, seed: int,
+               source_train_rows: int):
     label_ids = [0 if label == "FoxNews" else 1 for label in experiment.train_labels]
     if model_name == "baseline":
         return _train_baseline(experiment.train_texts, label_ids, seed)
-    if model_name in {"linear_svm", "tfidf_new"}:
-        return _train_linear_models(model_name, experiment.train_texts, label_ids, seed)
-    return _train_neural_model(model_name, experiment.train_texts, label_ids, seed)
+    if model_name == "tfidf_new":
+        return _train_tfidf_model(experiment.train_texts, label_ids, seed, source_train_rows)
+    return _train_neural_model(model_name, experiment.train_texts, label_ids, seed,
+                               source_train_rows)
 
 
 def _predict(model_name: str, model, texts: Sequence[str]) -> np.ndarray:
-    if model_name in {"baseline", "linear_svm", "tfidf_new", "ensemble"}:
+    if model_name in {"baseline", "tfidf_new", "ensemble"}:
         predictions = []
         with torch.no_grad():
             for start in range(0, len(texts), 512):
@@ -163,7 +179,7 @@ def _build_ensemble(models: Dict[str, torch.nn.Module]) -> EnsembleClassifier:
     ensemble.linear.load_state_dict(models["tfidf_new"].linear.state_dict())
     ensemble.cnn.load_state_dict(models["nn"].state_dict())
     ensemble.bag.load_state_dict(models["bag"].state_dict())
-    ensemble.mix.copy_(torch.tensor([1 / 3, 1 / 3, 1 / 3], dtype=torch.float32))
+    ensemble.mix.copy_(torch.tensor([0.65, 0.10, 0.25], dtype=torch.float32))
     ensemble.eval()
     return ensemble
 
@@ -197,12 +213,13 @@ def main() -> None:
         "datasets": {},
     }
 
-    model_names = ("baseline", "linear_svm", "tfidf_new", "nn", "bag")
+    model_names = ("baseline", "tfidf_new", "nn", "bag")
     validation_labels = np.asarray(
         [0 if label == "FoxNews" else 1 for label in next(iter(experiments.values())).validation_labels],
         dtype=np.int64,
     )
     validation_texts = next(iter(experiments.values())).validation_texts
+    source_train_rows = len(experiments["url_train only"].train_texts)
     results = []
     for experiment_name, experiment in experiments.items():
         dataset_name = DATASET_NAMES[experiment_name]
@@ -213,7 +230,7 @@ def main() -> None:
         trained_models = {}
         for model_name in model_names:
             print(f"Training {model_name} on {dataset_name}...", flush=True)
-            model = _train_one(model_name, experiment, args.seed)
+            model = _train_one(model_name, experiment, args.seed, source_train_rows)
             model.eval()
             predictions = _predict(model_name, model, validation_texts)
             if len(predictions) != len(validation_labels):
