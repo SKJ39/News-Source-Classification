@@ -19,17 +19,14 @@ from model_nn import BagMLP, NewsClassifier as EnsembleClassifier, TextCNN, coll
 from model_tfidf import NewsClassifier as TfidfClassifier
 from training_data import TrainingExperiment, build_training_comparison
 
-DATASET_NAMES = {
-    "url_train only": "original",
-    "url_train + old scraping": "original_plus_old_scraped",
-    "url_train + scrape_matched": "original_plus_new_scraped",
-}
+DATASET_NAMES = {"url_train only": "original",
+                 "url_train + old scraping": "original_plus_old_scraped",
+                 "url_train + scrape_matched": "original_plus_new_scraped"}
 BASELINE_EPOCHS = 8
 CNN_EPOCHS = 5
 BAG_EPOCHS = 8
 SCRAPED_WEIGHT = 0.5
 BATCH_SIZE = 128
-
 
 def _set_seed(seed: int) -> None:
     random.seed(seed)
@@ -76,16 +73,13 @@ def _train_baseline(texts: Sequence[str], labels: Sequence[int], seed: int) -> B
     return model
 
 
-def _train_tfidf_model(texts: Sequence[str], labels: Sequence[int], seed: int,
-                      source_train_rows: int):
+def _train_tfidf_model(texts: Sequence[str], labels: Sequence[int], seed: int, source_train_rows: int):
     model = TfidfClassifier()
     features = _features(model, texts)
     target_array = np.asarray(labels, dtype=np.int64)
     classifier = LogisticRegression(C=10.0, solver="lbfgs", max_iter=1000, random_state=seed)
-    sample_weights = np.concatenate([
-        np.ones(source_train_rows, dtype=np.float64),
-        np.full(len(texts) - source_train_rows, SCRAPED_WEIGHT, dtype=np.float64),
-    ])
+    sample_weights = np.concatenate([np.ones(source_train_rows, dtype=np.float64), 
+                                     np.full(len(texts) - source_train_rows, SCRAPED_WEIGHT, dtype=np.float64)])
     with threadpool_limits(limits=1):
         classifier.fit(features, target_array, sample_weight=sample_weights)
     if classifier.classes_.tolist() != [0, 1]:
@@ -100,33 +94,23 @@ def _train_tfidf_model(texts: Sequence[str], labels: Sequence[int], seed: int,
 def _train_neural_model(model_name: str, texts: Sequence[str], labels: Sequence[int], seed: int,
                         source_train_rows: int):
     arch = "cnn" if model_name == "nn" else "bag"
-    config: Dict[str, float] = {
-        "lr": 2e-3 if arch == "cnn" else 1e-2,
-        "dropout": 0.3,
-    }
+    config: Dict[str, float] = {"lr": 2e-3 if arch == "cnn" else 1e-2, "dropout": 0.3}
     epochs = CNN_EPOCHS if arch == "cnn" else BAG_EPOCHS
     _set_seed(seed)
     model = TextCNN(config["dropout"]) if arch == "cnn" else BagMLP(config["dropout"])
     encoded = [encode(text) for text in texts]
     target_array = np.asarray(labels, dtype=np.int64)
     targets = torch.tensor(target_array, dtype=torch.long)
-    sample_weights = np.concatenate([
-        np.ones(source_train_rows, dtype=np.float64),
-        np.full(len(texts) - source_train_rows, SCRAPED_WEIGHT, dtype=np.float64),
-    ]).astype(np.float32)
+    sample_weights = np.concatenate([np.ones(source_train_rows, dtype=np.float64),
+                                     np.full(len(texts) - source_train_rows, SCRAPED_WEIGHT, dtype=np.float64)
+                                     ]).astype(np.float32)
     sample_weights = torch.tensor(sample_weights, dtype=torch.float32)
-    sparse_parameters = [
-        parameter
-        for module in model.modules()
-        if getattr(module, "sparse", False)
-        for parameter in module.parameters()
-    ]
+    sparse_parameters = [parameter for module in model.modules() 
+                         if getattr(module, "sparse", False) for parameter in module.parameters()]
     sparse_ids = {id(parameter) for parameter in sparse_parameters}
     dense_parameters = [parameter for parameter in model.parameters() if id(parameter) not in sparse_ids]
-    optimizers = [
-        torch.optim.Adam(dense_parameters, lr=config["lr"]),
-        torch.optim.SparseAdam(sparse_parameters, lr=config["lr"]),
-    ]
+    optimizers = [torch.optim.Adam(dense_parameters, lr=config["lr"]),
+                  torch.optim.SparseAdam(sparse_parameters, lr=config["lr"])]
     rng = np.random.default_rng(seed)
     for _ in range(epochs):
         model.train()
@@ -145,15 +129,13 @@ def _train_neural_model(model_name: str, texts: Sequence[str], labels: Sequence[
     return model
 
 
-def _train_one(model_name: str, experiment: TrainingExperiment, seed: int,
-               source_train_rows: int):
+def _train_one(model_name: str, experiment: TrainingExperiment, seed: int, source_train_rows: int):
     label_ids = [0 if label == "FoxNews" else 1 for label in experiment.train_labels]
     if model_name == "baseline":
         return _train_baseline(experiment.train_texts, label_ids, seed)
     if model_name == "tfidf_new":
         return _train_tfidf_model(experiment.train_texts, label_ids, seed, source_train_rows)
-    return _train_neural_model(model_name, experiment.train_texts, label_ids, seed,
-                               source_train_rows)
+    return _train_neural_model(model_name, experiment.train_texts, label_ids, seed, source_train_rows)
 
 
 def _predict(model_name: str, model, texts: Sequence[str]) -> np.ndarray:
@@ -187,8 +169,7 @@ def _build_ensemble(models: Dict[str, torch.nn.Module]) -> EnsembleClassifier:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train all model variants and report validation accuracy only.")
     parser.add_argument("--csv", default="url_train.csv", help="Original labeled URL CSV")
-    parser.add_argument("--matched-csv", default="data/scraped_matched.csv",
-                        help="Output CSV from scrape_matched.py")
+    parser.add_argument("--matched-csv", default="data/scraped_matched.csv", help="Output CSV from scrape_matched.py")
     parser.add_argument("--output-dir", default="data/model_comparison",
                         help="Directory for the model/data-set checkpoint matrix")
     parser.add_argument("--seed", type=int, default=42)
@@ -198,20 +179,13 @@ def main() -> None:
     args = parser.parse_args()
 
     torch.set_num_threads(args.threads)
-    experiments = build_training_comparison(
-        args.csv,
-        args.matched_csv,
-        seed=args.seed,
-        validation_fraction=args.validation_fraction,
-    )
+    experiments = build_training_comparison(args.csv, args.matched_csv, seed=args.seed,
+                                            validation_fraction=args.validation_fraction)
     os.makedirs(args.output_dir, exist_ok=True)
-    metadata = {
-        "source_csv": os.path.abspath(args.csv),
-        "seed": args.seed,
-        "validation_fraction": args.validation_fraction,
-        "validation_rows": len(next(iter(experiments.values())).validation_texts),
-        "datasets": {},
-    }
+    metadata = {"source_csv": os.path.abspath(args.csv), "seed": args.seed,
+                "validation_fraction": args.validation_fraction,
+                "validation_rows": len(next(iter(experiments.values())).validation_texts),
+                "datasets": {}}
 
     model_names = ("baseline", "tfidf_new", "nn", "bag")
     validation_labels = np.asarray(
@@ -223,10 +197,8 @@ def main() -> None:
     results = []
     for experiment_name, experiment in experiments.items():
         dataset_name = DATASET_NAMES[experiment_name]
-        metadata["datasets"][dataset_name] = {
-            "train_rows": len(experiment.train_texts),
-            "validation_rows": len(experiment.validation_texts),
-        }
+        metadata["datasets"][dataset_name] = {"train_rows": len(experiment.train_texts),
+                                              "validation_rows": len(experiment.validation_texts)}
         trained_models = {}
         for model_name in model_names:
             print(f"Training {model_name} on {dataset_name}...", flush=True)
@@ -234,16 +206,12 @@ def main() -> None:
             model.eval()
             predictions = _predict(model_name, model, validation_texts)
             if len(predictions) != len(validation_labels):
-                raise RuntimeError(
-                    f"{model_name} predicted {len(predictions)} rows for "
-                    f"{len(validation_labels)} validation examples."
-                )
+                raise RuntimeError(f"{model_name} predicted {len(predictions)} rows for "
+                                   f"{len(validation_labels)} validation examples.")
             accuracy = float(np.mean(predictions == validation_labels))
             print(f"{model_name} | {dataset_name} | validation accuracy: {accuracy:.4f}")
             results.append((model_name, dataset_name, accuracy))
-            checkpoint_path = os.path.join(
-                args.output_dir, model_name, f"{dataset_name}.pt"
-            )
+            checkpoint_path = os.path.join(args.output_dir, model_name, f"{dataset_name}.pt")
             os.makedirs(os.path.dirname(checkpoint_path), exist_ok=True)
             torch.save(model.state_dict(), checkpoint_path)
             print(f"Saved {checkpoint_path}", flush=True)
@@ -254,9 +222,7 @@ def main() -> None:
         ensemble_accuracy = float(np.mean(ensemble_predictions == validation_labels))
         print(f"ensemble | {dataset_name} | validation accuracy: {ensemble_accuracy:.4f}")
         results.append(("ensemble", dataset_name, ensemble_accuracy))
-        ensemble_path = os.path.join(
-            args.output_dir, "ensemble", f"{dataset_name}.pt"
-        )
+        ensemble_path = os.path.join(args.output_dir, "ensemble", f"{dataset_name}.pt")
         os.makedirs(os.path.dirname(ensemble_path), exist_ok=True)
         torch.save(ensemble.state_dict(), ensemble_path)
         print(f"Saved {ensemble_path}", flush=True)

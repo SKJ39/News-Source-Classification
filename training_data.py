@@ -2,11 +2,8 @@
 
 import os
 from typing import Dict, List, NamedTuple, Sequence, Tuple
-
 from sklearn.model_selection import train_test_split
-
 from build_data import build_training_data
-
 
 class TrainingExperiment(NamedTuple):
     train_texts: List[str]
@@ -34,23 +31,21 @@ def _deduplicate_source_rows(texts: Sequence[str], labels: Sequence[str]) -> Tup
 
 
 def build_source_split(source_path: str, seed: int, validation_fraction: float = 0.2) -> TrainingExperiment:
-    """Split unique supplied-CSV headlines into training and evaluation rows."""
+    """
+    Split unique supplied-CSV headlines into training and evaluation rows.
+    """
     raw_texts, raw_labels = build_training_data(source_path, fetch_online=False)
     if not raw_texts:
         raise RuntimeError("No training rows were produced from the supplied CSV.")
     texts, labels = _deduplicate_source_rows(raw_texts, raw_labels)
-    train_indices, validation_indices = train_test_split(
-        list(range(len(texts))),
-        test_size=validation_fraction,
-        random_state=seed,
-        stratify=labels,
-    )
-    return TrainingExperiment(
-        [texts[index] for index in train_indices],
-        [labels[index] for index in train_indices],
-        [texts[index] for index in validation_indices],
-        [labels[index] for index in validation_indices],
-    )
+    train_indices, validation_indices = train_test_split(list(range(len(texts))),
+                                                         test_size=validation_fraction,
+                                                         random_state=seed,
+                                                         stratify=labels)
+    return TrainingExperiment([texts[index] for index in train_indices],
+                              [labels[index] for index in train_indices],
+                              [texts[index] for index in validation_indices],
+                              [labels[index] for index in validation_indices])
 
 
 def _append_unique_scraped(texts: List[str], labels: List[str], scraped_texts: Sequence[str],
@@ -67,14 +62,14 @@ def _append_unique_scraped(texts: List[str], labels: List[str], scraped_texts: S
 
 def build_training_comparison(source_path: str, matched_scrape_path: str, seed: int,
                               validation_fraction: float = 0.2) -> Dict[str, TrainingExperiment]:
-    """Build baseline, legacy-scrape, and matched-scrape training experiments."""
+    """
+    Build baseline, legacy-scrape, and matched-scrape training experiments.
+    """
     
     if not os.path.isfile(matched_scrape_path):
-        raise FileNotFoundError(
-            f"Matched scrape CSV not found: {matched_scrape_path}. "
-            f"Generate it with scrape_matched.py --csv {source_path} "
-            f"--output {matched_scrape_path}."
-        )
+        raise FileNotFoundError(f"Matched scrape CSV not found: {matched_scrape_path}. "
+                                f"Generate it with scrape_matched.py --csv {source_path} "
+                                f"--output {matched_scrape_path}.")
 
     source_split = build_source_split(source_path, seed, validation_fraction)
     source_train_texts = source_split.train_texts
@@ -98,23 +93,13 @@ def build_training_comparison(source_path: str, matched_scrape_path: str, seed: 
     seen_source_texts = set(source_texts)
     _append_unique_scraped(old_train_texts, old_train_labels, old_texts[raw_source_count:],
                            old_labels[raw_source_count:], seen_source_texts)
-    experiments["url_train + old scraping"] = TrainingExperiment(
-        old_train_texts,
-        old_train_labels,
-        validation_texts,
-        validation_labels,
-    )
+    experiments["url_train + old scraping"] = TrainingExperiment(old_train_texts, old_train_labels,
+                                                                 validation_texts, validation_labels)
 
     matched_texts, matched_labels = build_training_data(matched_scrape_path, fetch_online=False)
     matched_train_texts = list(source_train_texts)
     matched_train_labels = list(source_train_labels)
-    _append_unique_scraped(matched_train_texts, matched_train_labels, matched_texts,
-                           matched_labels, set(source_texts))
-    experiments["url_train + scrape_matched"] = TrainingExperiment(
-        matched_train_texts,
-        matched_train_labels,
-        validation_texts,
-        validation_labels,
-    )
-    
+    _append_unique_scraped(matched_train_texts, matched_train_labels, matched_texts, matched_labels, set(source_texts))
+    experiments["url_train + scrape_matched"] = TrainingExperiment(matched_train_texts, matched_train_labels,
+                                                                   validation_texts, validation_labels)
     return experiments
