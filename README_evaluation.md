@@ -4,8 +4,7 @@ Train a binary text classifier that predicts whether a news article comes from F
 ## Training and evaluation
 
 Train the baseline, new TF-IDF, TextCNN, BagMLP, and their TF-IDF/CNN/Bag
-ensemble on three data configurations. Training validates using
-accuracy only. The standalone evaluator then measures accuracy on the same
+ensemble on three data configurations. The standalone evaluator then measures accuracy on the same
 held-out split from the original `url_train.csv`. Validation rows are never
 included in training; scraped URLs are never included in evaluation. Duplicate
 headline slugs are removed before the stratified split.
@@ -53,3 +52,7 @@ held-out unique headline slugs from `url_train.csv`.
 | ensemble | original | 0.8094 | 0.7954 | 0.4156 |
 | ensemble | original_plus_old_scraped | 0.8073 | 0.7772 | 0.4396 |
 | ensemble | original_plus_new_scraped | 0.8683 | 0.8635 | 0.3427 |
+
+**Exploratory Data Augmentation Experiments** 
+
+`training_data.py`, `train_model_comparison.py`, and `evaluate_model_comparison.py` compare model performance across different training-data configurations using fixed experimental settings. The results informed our dataset selection but differ from the final model evaluation, which uses cross-validation-based hyperparameter selection.
