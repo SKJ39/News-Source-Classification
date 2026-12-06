@@ -3,30 +3,54 @@ Train a binary text classifier that predicts whether a news article comes from F
 
 ## Training and evaluation
 
-Train the baseline, new TF-IDF, TextCNN, BagMLP, and their TF-IDF/CNN/Bag
-ensemble on three data configurations. The standalone evaluator then measures accuracy on the same
-held-out split from the original `url_train.csv`. Validation rows are never
-included in training; scraped URLs are never included in evaluation. Duplicate
-headline slugs are removed before the stratified split.
+No additional source file needs to be pushed for this comparison, as long as
+the repository retains its existing support files: `baseline_model.py`,
+`model_nn.py`, `model_tfidf.py`, `build_data.py`, `data_split.py`,
+`scrape_matched.py`, `train_tfidf.py`, `train_nn.py`, and `ensemble.py`.
+`training_data.py`, `train_model_comparison.py`, and
+`evaluate_model_comparison.py` use these files.
+
+The evaluator needs generated model artifacts as well as the source files:
+
+- `url_train.csv` and `data/scraped_matched.csv`
+- `data/model_comparison/training.json` and the model checkpoints created by
+  `train_model_comparison.py`
+- `data/tfidf/oof_probs.npy`, `data/nn/cnn/oof_probs.npy`, and
+  `data/nn/bag/oof_probs.npy`, created by the CV tuning scripts
+- `data/ensemble/best_trainval.pt`, created by `ensemble.py`
+
+Generate the artifacts and run the evaluation in this order:
 
 ```bash
 python scrape_matched.py --csv url_train.csv --output data/scraped_matched.csv
 python train_model_comparison.py --csv url_train.csv \
   --matched-csv data/scraped_matched.csv --output-dir data/model_comparison
-python evaluate_model_comparison.py --csv url_train.csv \
-  --model-dir data/model_comparison
+python train_tfidf.py --csv url_train.csv --scraped data/scraped_matched.csv
+python train_nn.py --arch cnn --csv url_train.csv --scraped data/scraped_matched.csv
+python train_nn.py --arch bag --csv url_train.csv --scraped data/scraped_matched.csv
+python ensemble.py --csv url_train.csv --scraped data/scraped_matched.csv
+python evaluate_model_comparison.py
 ```
 
-The training script only trains models, reports validation accuracy, and saves
-checkpoints. `evaluate_model_comparison.py` reports accuracy, NBC-positive
-binary F1, and log-loss on the same original-CSV holdout. It reads no scraped
-CSV files during evaluation; scraped examples may still be present in models
-trained on the two scraped-data configurations. Log-loss uses class
-probabilities derived from each model's output scores. The comparison defaults
-now use the selected settings: TF-IDF `C=10`, TextCNN for 5 epochs, BagMLP for
-8 epochs at learning rate `0.01`, scraped rows at weight `0.5`, and ensemble
-mixing weights `0.65/0.10/0.25`. `train_nn.py` and
-`train_tfidf_new.py` remain separate CV-tuning workflows. Checkpoints are saved as
+Use the same CSV, scraped data, fold count, and seed throughout (the defaults
+are `url_train.csv`, `data/scraped_matched.csv`, 5 folds, and seed 42). The
+evaluator accepts path and split overrides; see
+`python evaluate_model_comparison.py --help`. The comparison training script
+also fetches its legacy scraped-data variant, so it may require network access.
+
+The CV-tuned summary is computed at evaluation time from the OOF probabilities
+and the `trainval + scraped` ensemble checkpoint. It reports the selected
+LR/CNN/Bag mixing weights, each model's OOF accuracy, and the ensemble's nested
+CV accuracy. Local TEST accuracy, NBC-positive F1, and log-loss are computed
+from probabilities on the held-out original-CSV rows. The evaluator then
+reports accuracy, F1, and log-loss for each model trained on the three data
+configurations. These result groups are distinct: the CV summary uses the
+tuning workflow's OOF predictions, while the comparison table evaluates its
+saved comparison checkpoints. Scraped examples are training-only and are never
+included in evaluation rows.
+
+Log-loss in the comparison checkpoint table uses class probabilities derived
+from each model's output scores. Checkpoints are saved as
 `<output-dir>/<model>/<dataset>.pt`, where datasets are `original`,
 `original_plus_old_scraped`, and `original_plus_new_scraped`.
 
